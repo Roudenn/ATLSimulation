@@ -20,13 +20,25 @@ else
 if (!parsed.SkipBuild)
     WipeBin();
 
-if (parsed.Client)
+if (!parsed.Client && !parsed.Server)
 {
-    await ClientPackaging.PackageClient(parsed.SkipBuild, parsed.LogBuild, parsed.Configuration, logger);
+    Console.WriteLine("Specify client or/and server");
+    return;
 }
-else
+
+switch (parsed.Client)
 {
-    await ServerPackaging.PackageServer(parsed.SkipBuild, parsed.HybridAcz, parsed.LogBuild, logger, parsed.Configuration, parsed.Platforms);
+    case true when parsed.Server:
+        Task.WaitAll(
+            ClientPackaging.PackageClient(parsed.SkipBuild, parsed.LogBuild, parsed.Configuration, logger),
+            ServerPackaging.PackageServer(parsed.SkipBuild, parsed.HybridAcz, parsed.LogBuild, logger, parsed.Configuration, parsed.Platforms));
+        return;
+    case true:
+        await ClientPackaging.PackageClient(parsed.SkipBuild, parsed.LogBuild, parsed.Configuration, logger);
+        break;
+    default:
+        await ServerPackaging.PackageServer(parsed.SkipBuild, parsed.HybridAcz, parsed.LogBuild, logger, parsed.Configuration, parsed.Platforms);
+        break;
 }
 
 void WipeBin()

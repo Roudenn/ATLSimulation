@@ -4,12 +4,15 @@ namespace Content.Packaging;
 
 public sealed class CommandLineArgs
 {
-    // PJB forgib me
-
     /// <summary>
-    /// Generate client or server.
+    /// Generate client.
     /// </summary>
     public bool Client { get; set; }
+
+    /// <summary>
+    /// Generate server.
+    /// </summary>
+    public bool Server { get; set; }
 
     /// <summary>
     /// Should we also build the relevant project.
@@ -45,7 +48,8 @@ public sealed class CommandLineArgs
     public static bool TryParse(IReadOnlyList<string> args, [NotNullWhen(true)] out CommandLineArgs? parsed)
     {
         parsed = null;
-        bool? client = null;
+        bool client = false;
+        bool server = false;
         var skipBuild = false;
         var wipeRelease = true;
         var hybridAcz = false;
@@ -65,17 +69,15 @@ public sealed class CommandLineArgs
                 if (arg == "client")
                 {
                     client = true;
+                    continue;
                 }
-                else if (arg == "server")
+                if (arg == "server")
                 {
-                    client = false;
-                }
-                else
-                {
-                    return false;
+                    server = true;
+                    continue;
                 }
 
-                continue;
+                return false;
             }
 
             if (arg == "--skip-build")
@@ -132,7 +134,7 @@ public sealed class CommandLineArgs
             return false;
         }
 
-        parsed = new CommandLineArgs(client.Value, skipBuild, wipeRelease, hybridAcz, logBuild, platforms, configuration);
+        parsed = new CommandLineArgs(client, server, skipBuild, wipeRelease, hybridAcz, logBuild, platforms, configuration);
         return true;
     }
 
@@ -153,6 +155,7 @@ Options:
 
     private CommandLineArgs(
         bool client,
+        bool server,
         bool skipBuild,
         bool wipeRelease,
         bool hybridAcz,
@@ -161,6 +164,7 @@ Options:
         string configuration)
     {
         Client = client;
+        Server = server;
         SkipBuild = skipBuild;
         WipeRelease = wipeRelease;
         HybridAcz = hybridAcz;
