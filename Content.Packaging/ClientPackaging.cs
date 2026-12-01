@@ -25,8 +25,6 @@ public static class ClientPackaging
 
             await BuildPlatform(platform, skipBuild, logBuild, configuration, logger);
         }
-
-
     }
 
     private static async Task BuildPlatform(PlatformReg platform,
@@ -72,7 +70,7 @@ public static class ClientPackaging
         var sw = RStopwatch.StartNew();
         {
             await using var zipFile =
-                File.Open(Path.Combine("release", "SS14.Client.zip"), FileMode.Create, FileAccess.ReadWrite);
+                File.Open(Path.Combine("release", $"SS14.Client_{platform.Rid}.zip"), FileMode.Create, FileAccess.ReadWrite);
             using var zip = new ZipArchive(zipFile, ZipArchiveMode.Update);
             var writer = new AssetPassZipWriter(zip);
 
