@@ -88,7 +88,7 @@ public static class ClientPackaging
         IPackageLogger logger,
         CancellationToken cancel)
     {
-        var graph = new RobustClientAssetGraph();
+        var graph = new ClientAssetGraph();
         var passes = graph.AllPasses.ToList();
         pass.Dependencies.Add(new AssetPassDependency(graph.Output.Name));
         passes.Add(pass);
@@ -97,12 +97,13 @@ public static class ClientPackaging
         {
             Name = "DropSvgPass",
         };
-        dropSvgPass.AddDependency(graph.Input).AddBefore(graph.PresetPasses);
+        dropSvgPass.AddDependency(graph.InputResources).AddBefore(graph.PresetPassesResources);
         passes.Add(dropSvgPass);
 
         AssetGraph.CalculateGraph(passes, logger);
 
-        var inputPass = graph.Input;
+        var inputPassCore = graph.InputCore;
+        var inputPassResources = graph.InputResources;
 
         // Additional assemblies that need to be copied such as EFCore.
         var sourcePath = Path.Combine(contentDir, "bin", "Content.Client");
@@ -115,23 +116,154 @@ public static class ClientPackaging
             Path.Combine("RobustToolbox", "bin", "Client",
                 platform.Rid,
                 "publish"),
-            inputPass,
+            inputPassCore,
             SharedPackaging.BinSkipFolders,
             cancel: cancel);
 
         await RobustSharedPackaging.WriteContentAssemblies(
-            inputPass,
+            inputPassResources,
             contentDir,
             "Content.Client",
             contentAssemblies,
             cancel: cancel);
 
-        await RobustClientPackaging.WriteClientResources(
+        await WriteClientResources(
             contentDir,
-            inputPass,
+            inputPassResources,
             SharedPackaging.AdditionalIgnoredResources,
             cancel);
 
-        inputPass.InjectFinished();
+        inputPassCore.InjectFinished();
+        inputPassResources.InjectFinished();
+    }
+
+    // This exists because RobustClientPackaging doesn't copy engine resources by default.
+    private static async Task WriteClientResources(
+        string contentDir,
+        AssetPass pass,
+        IReadOnlySet<string> additionalIgnoredResources,
+        CancellationToken cancel = default
+    )
+    {
+        var ignoreSet = RobustSharedPackaging.SharedIgnoredResources;
+
+        await RobustSharedPackaging.DoResourceCopy(
+            Path.Combine(contentDir, "Resources"),
+            pass,
+            ignoreSet.Union(additionalIgnoredResources).ToHashSet(),
+            cancel: cancel);
+
+        await RobustSharedPackaging.DoResourceCopy(
+            Path.Combine("RobustToolbox", "Resources"),
+            pass,
+            ignoreSet,
+            cancel: cancel);
+    }
+}
+
+public sealed class ClientAssetGraph
+{
+    /// <summary>
+    /// Input pass for core files.
+    /// </summary>
+    /// <seealso cref="InputResources"/>
+    public AssetPassPipe InputCore { get; }
+
+    public AssetPassPipe PresetPassesCore { get; }
+
+    /// <summary>
+    /// Input pass for server resource files. Everything that will go into <c>Resources/</c>.
+    /// </summary>
+    /// <remarks>
+    /// Do not prefix file paths with <c>Resources/</c>, the asset pass will automatically remap them.
+    /// </remarks>
+    /// <seealso cref="InputCore"/>
+    public AssetPassPipe InputResources { get; }
+
+    public AssetPassPipe PresetPassesResources { get; }
+
+    public AssetPassPipe Output { get; }
+    public AssetPassNormalizeText NormalizeText { get; }
+    public AssetPassMergeTextDirectories MergePrototypeDirectories { get; }
+    public AssetPassMergeTextDirectories MergeLocaleDirectories { get; }
+    public AssetPassPackRsis PackRsis { get; }
+
+    /// <summary>
+    /// Responsible for putting resources into the "<c>Resources/</c>" folder.
+    /// </summary>
+    public AssetPassPrefix PrefixResources { get; }
+
+    /// <summary>
+    /// Collection of all passes in this preset graph.
+    /// </summary>
+    public IReadOnlyCollection<AssetPass> AllPasses { get; }
+
+    /// <param name="parallel">Should inputs be run in parallel. Should only be turned off for debugging.</param>
+    public ClientAssetGraph(bool parallel = true)
+    {
+        // The code injecting the list of source files is assumed to be pretty single-threaded.
+        // We use a parallelizing input to break out all the work on files coming in onto multiple threads.
+        InputCore = new AssetPassPipe { Name = "RobustClientAssetGraphInput", Parallelize = parallel };
+        PresetPassesCore = new AssetPassPipe { Name = "RobustClientAssetGraphPresetPasses" };
+
+        InputResources = new AssetPassPipe { Name = "RobustClientAssetGraphInputResources", Parallelize = parallel };
+        PresetPassesResources = new AssetPassPipe { Name = "RobustClientAssetGraphPresetPassesResources" };
+
+        PresetPassesCore.AddDependency(InputCore);
+
+        Output = new AssetPassPipe { Name = "RobustClientAssetGraphOutput", CheckDuplicates = true };
+        NormalizeText = new AssetPassNormalizeText { Name = "RobustClientAssetGraphNormalizeText" };
+        MergePrototypeDirectories = new AssetPassMergeTextDirectories(
+            "Prototypes",
+            "yml",
+            // Separate each merged YAML file with a document to provide proper isolation.
+            formatterHead: file => $"--- # BEGIN {file}",
+            formatterTail: file => $"# END {file}")
+        {
+            Name = "RobustClientAssetGraphMergePrototypeDirectories"
+        };
+        MergeLocaleDirectories = new AssetPassMergeTextDirectories(
+            "Locale",
+            "ftl",
+            formatterHead: file => $"# BEGIN {file}",
+            formatterTail: file => $"# END {file}")
+        {
+            Name = "RobustClientAssetGraphMergeLocaleDirectories"
+        };
+        PackRsis = new AssetPassPackRsis
+        {
+            Name = "RobustClientAssetGraphPackRsis",
+        };
+        PrefixResources = new AssetPassPrefix("Resources/") { Name = "RobustClientAssetGraphPrefixResources" };
+
+        PresetPassesResources.AddDependency(InputResources);
+        PackRsis.AddDependency(PresetPassesResources).AddBefore(NormalizeText);
+        MergePrototypeDirectories.AddDependency(PresetPassesResources).AddBefore(NormalizeText);
+        MergeLocaleDirectories.AddDependency(PresetPassesResources).AddBefore(NormalizeText);
+        NormalizeText.AddDependency(PresetPassesResources);
+        // RSI packing goes through text normalization,
+        // to catch meta.jsons that have been skipped by the RSI packing pass.
+        NormalizeText.AddDependency(PackRsis);
+
+        PrefixResources.AddDependency(PresetPassesResources);
+        PrefixResources.AddDependency(NormalizeText);
+        PrefixResources.AddDependency(MergePrototypeDirectories);
+        PrefixResources.AddDependency(MergeLocaleDirectories);
+        PrefixResources.AddDependency(PackRsis);
+        Output.AddDependency(PrefixResources);
+
+        AllPasses = new AssetPass[]
+        {
+            InputCore,
+            PresetPassesCore,
+            InputResources,
+            PresetPassesResources,
+            Output,
+            NormalizeText,
+            MergePrototypeDirectories,
+            MergeLocaleDirectories,
+            PrefixResources,
+            PackRsis,
+        };
     }
 }
